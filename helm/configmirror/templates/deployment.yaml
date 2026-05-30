@@ -1,0 +1,100 @@
+# helm/configmirror/templates/deployment.yaml
+# Deploys the ConfigMirror operator pod.
+# Only 1 replica is needed — leader election handles HA.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "configmirror.fullname" . }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "configmirror.labels" . | nindent 4 }}
+spec:
+  # Always 1 replica — the operator uses leader election
+  # to ensure only one pod is actively reconciling at a time
+  replicas: {{ .Values.replicaCount }}
+
+  selector:
+    matchLabels:
+      {{- include "configmirror.selectorLabels" . | nindent 6 }}
+
+  template:
+    metadata:
+      labels:
+        {{- include "configmirror.selectorLabels" . | nindent 8 }}
+      annotations:
+        # Force pod restart when the DB secret changes
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+
+    spec:
+      serviceAccountName: {{ include "configmirror.serviceAccountName" . }}
+
+      # ── Security Context (pod-level) ──────────────────────
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+
+      # ── Graceful termination ──────────────────────────────
+      terminationGracePeriodSeconds: 30
+
+      containers:
+        - name: manager
+          image: {{ include "configmirror.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+
+          # ── Operator flags ────────────────────────────────
+          args:
+            - "--leader-elect={{ .Values.leaderElection.enabled }}"
+            - "--metrics-bind-address=:8080"
+            - "--health-probe-bind-address=:8081"
+            {{- if not .Values.database.enabled }}
+            - "--disable-db=true"
+            {{- end }}
+
+          # ── Ports ─────────────────────────────────────────
+          ports:
+            - name: metrics
+              containerPort: 8080
+              protocol: TCP
+            - name: health
+              containerPort: 8081
+              protocol: TCP
+
+          # ── Environment Variables ─────────────────────────
+          env:
+            - name: ENVIRONMENT
+              value: {{ .Release.Namespace | quote }}
+            # DB env vars injected from _helpers.tpl
+            {{- include "configmirror.dbEnvVars" . | nindent 12 }}
+
+          # ── Health Probes ─────────────────────────────────
+          livenessProbe:
+            {{- toYaml .Values.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.readinessProbe | nindent 12 }}
+
+          # ── Resources ────────────────────────────────────
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+
+          # ── Container Security Context ────────────────────
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+
+      # ── Node Scheduling ──────────────────────────────────
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

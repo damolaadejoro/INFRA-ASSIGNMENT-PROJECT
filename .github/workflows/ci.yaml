@@ -1,0 +1,323 @@
+# .github/workflows/ci.yaml
+# ============================================================
+# Main CI/CD Pipeline — ConfigMirror Operator
+#
+# Triggers:
+#   push to main      → build + test + push to ECR + deploy to EKS (dev)
+#   pull_request      → build + test only (no push/deploy)
+#   release published → push to ECR + deploy to EKS (prod)
+#
+# Auth to AWS uses OIDC (no long-lived access keys stored in GitHub)
+# ============================================================
+
+name: CI/CD — ConfigMirror Operator
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'operator/**'
+      - 'helm/**'
+      - '.github/workflows/ci.yaml'
+
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'operator/**'
+      - '.github/workflows/ci.yaml'
+
+  release:
+    types: [published]
+
+# Cancel in-progress runs on the same branch (saves CI minutes)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# -------------------------------------------------------
+# Global environment variables
+# -------------------------------------------------------
+env:
+  AWS_REGION:       eu-west-1
+  ECR_REPOSITORY:   configmirror-operator
+  EKS_CLUSTER_NAME: pawapay-dev           # overridden per environment below
+  HELM_RELEASE:     configmirror
+  HELM_NAMESPACE:   ops
+  GO_VERSION:       "1.21"
+
+jobs:
+  # =======================================================
+  # JOB 1: Test — runs on every push and PR
+  # =======================================================
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true                        # caches go module downloads
+
+      - name: Download dependencies
+        working-directory: operator
+        run: go mod download
+
+      - name: Run go vet
+        working-directory: operator
+        run: go vet ./...
+
+      - name: Run tests
+        working-directory: operator
+        run: |
+          go test ./... \
+            -v \
+            -count=1 \
+            -coverprofile=coverage.out \
+            -covermode=atomic
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: operator/coverage.out
+          retention-days: 7
+
+      - name: Check coverage threshold (min 60%)
+        working-directory: operator
+        run: |
+          COVERAGE=$(go tool cover -func=coverage.out | grep total | awk '{print $3}' | tr -d '%')
+          echo "Coverage: ${COVERAGE}%"
+          if (( $(echo "$COVERAGE < 60" | bc -l) )); then
+            echo "❌ Coverage ${COVERAGE}% is below the 60% threshold"
+            exit 1
+          fi
+          echo "✅ Coverage ${COVERAGE}% passed"
+
+  # =======================================================
+  # JOB 2: Build & Push to ECR
+  # Runs on: push to main OR release published
+  # Skipped on: pull_request
+  # =======================================================
+  build-and-push:
+    name: Build & Push to ECR
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.event_name != 'pull_request'
+
+    # These outputs are used by the deploy job below
+    outputs:
+      image-tag:    ${{ steps.meta.outputs.image-tag }}
+      ecr-registry: ${{ steps.login-ecr.outputs.registry }}
+
+    # Grant permission to use OIDC token for AWS auth
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # ── AWS Auth via OIDC (no static access keys) ────────
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # ── Login to ECR ──────────────────────────────────────
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # ── Determine image tags ──────────────────────────────
+      # main push  → :latest + :<git-sha>
+      # release    → :latest + :<semver-tag> (e.g. v0.2.0)
+      - name: Generate image tags
+        id: meta
+        run: |
+          ECR_REGISTRY="${{ steps.login-ecr.outputs.registry }}"
+          REPO="${ECR_REGISTRY}/${{ env.ECR_REPOSITORY }}"
+          SHA="${{ github.sha }}"
+          SHORT_SHA="${SHA:0:8}"
+
+          if [[ "${{ github.event_name }}" == "release" ]]; then
+            TAG="${{ github.event.release.tag_name }}"
+          else
+            TAG="$SHORT_SHA"
+          fi
+
+          echo "image-tag=${TAG}"         >> $GITHUB_OUTPUT
+          echo "image-full=${REPO}:${TAG}" >> $GITHUB_OUTPUT
+          echo "image-latest=${REPO}:latest" >> $GITHUB_OUTPUT
+
+          echo "📦 Image tag: ${TAG}"
+          echo "📦 Full image: ${REPO}:${TAG}"
+
+      # ── Docker layer caching ──────────────────────────────
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # ── Build + Push ──────────────────────────────────────
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./operator
+          file: ./operator/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image-full }}
+            ${{ steps.meta.outputs.image-latest }}
+          # Cache layers between builds using ECR as cache backend
+          cache-from: type=registry,ref=${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:cache
+          cache-to:   type=registry,ref=${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:cache,mode=max
+          build-args: |
+            VERSION=${{ steps.meta.outputs.image-tag }}
+            GIT_COMMIT=${{ github.sha }}
+
+      # ── Scan image for vulnerabilities ───────────────────
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: "${{ steps.meta.outputs.image-full }}"
+          format: table
+          exit-code: 0          # warn only — set to 1 to block on HIGH/CRITICAL
+          severity: HIGH,CRITICAL
+
+  # =======================================================
+  # JOB 3: Deploy to EKS (Dev)
+  # Runs on: push to main only (not release)
+  # =======================================================
+  deploy-dev:
+    name: Deploy to EKS (dev)
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    environment:
+      name: dev
+      url: https://dev.pawapay.internal
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # ── Get kubeconfig from EKS ───────────────────────────
+      - name: Update kubeconfig for EKS dev
+        run: |
+          aws eks update-kubeconfig \
+            --name pawapay-dev \
+            --region ${{ env.AWS_REGION }}
+
+      # ── Install Helm ──────────────────────────────────────
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.0
+
+      # ── Helm upgrade/install ──────────────────────────────
+      - name: Deploy to dev via Helm
+        run: |
+          helm upgrade --install ${{ env.HELM_RELEASE }} ./helm/configmirror \
+            --namespace ${{ env.HELM_NAMESPACE }} \
+            --create-namespace \
+            --set image.repository="${{ needs.build-and-push.outputs.ecr-registry }}/${{ env.ECR_REPOSITORY }}" \
+            --set image.tag="${{ needs.build-and-push.outputs.image-tag }}" \
+            --set database.host="${{ secrets.DEV_DB_HOST }}" \
+            --set database.password="${{ secrets.DEV_DB_PASSWORD }}" \
+            --set sampleCR.enabled=true \
+            --wait \
+            --timeout 5m \
+            --atomic          # rolls back automatically if deploy fails
+
+      # ── Verify rollout ────────────────────────────────────
+      - name: Verify deployment
+        run: |
+          kubectl rollout status deployment/${{ env.HELM_RELEASE }}-configmirror \
+            -n ${{ env.HELM_NAMESPACE }} \
+            --timeout=3m
+
+          echo "✅ Deployment successful"
+          kubectl get pods -n ${{ env.HELM_NAMESPACE }}
+
+  # =======================================================
+  # JOB 4: Deploy to EKS (Production)
+  # Runs on: release published only
+  # Requires manual approval via GitHub Environments
+  # =======================================================
+  deploy-prod:
+    name: Deploy to EKS (prod)
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    if: github.event_name == 'release'
+
+    # 'production' environment requires manual approval in GitHub settings:
+    # Settings → Environments → production → Required reviewers
+    environment:
+      name: production
+      url: https://prod.pawapay.internal
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC — prod role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN_PROD }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Update kubeconfig for EKS prod
+        run: |
+          aws eks update-kubeconfig \
+            --name pawapay-prod \
+            --region ${{ env.AWS_REGION }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.0
+
+      - name: Deploy to prod via Helm
+        run: |
+          helm upgrade --install ${{ env.HELM_RELEASE }} ./helm/configmirror \
+            --namespace ${{ env.HELM_NAMESPACE }} \
+            --create-namespace \
+            -f ./helm/configmirror/values.prod.yaml \
+            --set image.repository="${{ needs.build-and-push.outputs.ecr-registry }}/${{ env.ECR_REPOSITORY }}" \
+            --set image.tag="${{ needs.build-and-push.outputs.image-tag }}" \
+            --set database.host="${{ secrets.PROD_DB_HOST }}" \
+            --set database.password="${{ secrets.PROD_DB_PASSWORD }}" \
+            --set installCRDs=false \
+            --wait \
+            --timeout 10m \
+            --atomic
+
+      - name: Verify prod deployment
+        run: |
+          kubectl rollout status deployment/${{ env.HELM_RELEASE }}-configmirror \
+            -n ${{ env.HELM_NAMESPACE }} \
+            --timeout=5m
+          echo "✅ Production deployment successful"
+          kubectl get pods -n ${{ env.HELM_NAMESPACE }}

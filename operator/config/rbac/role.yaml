@@ -1,0 +1,53 @@
+# config/rbac/role.yaml
+# ClusterRole — operator needs cluster-wide access to read/write ConfigMaps
+# across all namespaces and manage its own CRDs
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: configmirror-operator-role
+rules:
+  # ConfigMirror CRD — full access to read CRs and update status
+  - apiGroups: ["ops.pawapay.io"]
+    resources: ["configmirrors"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["ops.pawapay.io"]
+    resources: ["configmirrors/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["ops.pawapay.io"]
+    resources: ["configmirrors/finalizers"]
+    verbs: ["update"]
+
+  # ConfigMaps — read from source, write to targets
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+  # Namespaces — needed to verify target namespaces exist
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch"]
+
+  # Events — for recording operator events
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+
+  # Leader election
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: configmirror-operator-rolebinding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: configmirror-operator-role
+subjects:
+  - kind: ServiceAccount
+    name: configmirror-operator
+    namespace: ops

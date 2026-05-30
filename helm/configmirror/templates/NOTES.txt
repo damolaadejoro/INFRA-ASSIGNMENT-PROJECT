@@ -1,0 +1,61 @@
+# helm/configmirror/templates/NOTES.txt
+# This file is printed to the terminal after every helm install/upgrade.
+
+╔══════════════════════════════════════════════════════════╗
+║        ConfigMirror Operator — Deployed Successfully     ║
+╚══════════════════════════════════════════════════════════╝
+
+Release : {{ .Release.Name }}
+Namespace: {{ .Values.namespace }}
+Image    : {{ include "configmirror.image" . }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Check the operator is running:
+
+   kubectl get pods -n {{ .Values.namespace }} \
+     -l app.kubernetes.io/name={{ include "configmirror.name" . }}
+
+2. Check the CRD is installed:
+
+   kubectl get crd configmirrors.ops.pawapay.io
+
+3. View operator logs:
+
+   kubectl logs -n {{ .Values.namespace }} \
+     -l app.kubernetes.io/name={{ include "configmirror.name" . }} --follow
+
+4. Create a ConfigMirror CR:
+
+   kubectl apply -f - <<EOF
+   apiVersion: ops.pawapay.io/v1alpha1
+   kind: ConfigMirror
+   metadata:
+     name: my-mirror
+     namespace: {{ .Values.namespace }}
+   spec:
+     sourceNamespace: app-source
+     targetNamespaces:
+       - app-staging
+       - app-prod
+     selector:
+       matchLabels:
+         app: myservice
+     persistToDatabase: {{ .Values.database.enabled }}
+   EOF
+
+5. Check ConfigMirror sync status:
+
+   kubectl get configmirrors -n {{ .Values.namespace }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+{{- if not .Values.database.enabled }}
+⚠️  Database persistence is DISABLED (database.enabled=false).
+   ConfigMaps will be mirrored but NOT saved to RDS.
+{{- end }}
+
+{{- if .Values.sampleCR.enabled }}
+ℹ️  Sample ConfigMirror CR was deployed:
+   kubectl describe configmirror {{ .Values.sampleCR.name }} -n {{ .Values.namespace }}
+{{- end }}

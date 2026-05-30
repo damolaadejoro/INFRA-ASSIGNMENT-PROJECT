@@ -1,0 +1,25 @@
+# helm/configmirror/templates/service.yaml
+# Exposes the operator's metrics endpoint so Prometheus can scrape it.
+# The pod annotations (prometheus.io/scrape: "true") work alongside this.
+
+{{- if .Values.metrics.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "configmirror.fullname" . }}-metrics
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "configmirror.labels" . | nindent 4 }}
+    # Label for Prometheus ServiceMonitor selector (if using kube-prometheus-stack)
+    app.kubernetes.io/component: metrics
+spec:
+  type: {{ .Values.metrics.service.type }}
+  selector:
+    # Must match the pod's selectorLabels
+    {{- include "configmirror.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.metrics.port }}
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

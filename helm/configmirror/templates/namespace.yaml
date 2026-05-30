@@ -1,0 +1,16 @@
+# helm/configmirror/templates/namespace.yaml
+# Creates the namespace the operator runs in (default: ops)
+# Helm won't error if it already exists due to the annotation
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespace }}
+  labels:
+    {{- include "configmirror.labels" . | nindent 4 }}
+    # This label allows the operator to watch resources in this namespace
+    ops.pawapay.io/managed: "true"
+  annotations:
+    # Tells Helm NOT to delete this namespace on helm uninstall
+    # (other workloads may be running here)
+    helm.sh/resource-policy: keep

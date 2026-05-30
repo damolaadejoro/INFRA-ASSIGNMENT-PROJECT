@@ -1,0 +1,92 @@
+# .github/workflows/pr-checks.yaml
+# ============================================================
+# PR Quality Checks
+# Runs fast linting on every PR — no AWS auth needed
+# ============================================================
+
+name: PR Checks
+
+on:
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  # ── Go lint ───────────────────────────────────────────────
+  lint-go:
+    name: Lint Go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.21"
+          cache: true
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v4
+        with:
+          version: v1.55
+          working-directory: operator
+          args: --timeout=5m
+
+  # ── Helm lint ─────────────────────────────────────────────
+  lint-helm:
+    name: Lint Helm Chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.0
+
+      - name: Helm lint
+        run: |
+          helm lint ./helm/configmirror \
+            --set image.repository=test \
+            --set database.host=localhost
+
+      - name: Helm template (dry run)
+        run: |
+          helm template configmirror ./helm/configmirror \
+            --set image.repository=test \
+            --set database.host=localhost \
+            --set database.password=test \
+            --debug > /dev/null
+
+  # ── YAML lint ─────────────────────────────────────────────
+  lint-yaml:
+    name: Lint YAML
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run yamllint
+        uses: ibiqlik/action-yamllint@v3
+        with:
+          file_or_dir: |
+            helm/
+            terraform/
+          config_data: |
+            extends: default
+            rules:
+              line-length:
+                max: 150
+              truthy:
+                allowed-values: ['true', 'false']
+
+  # ── Dockerfile lint ───────────────────────────────────────
+  lint-dockerfile:
+    name: Lint Dockerfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: operator/Dockerfile
+          failure-threshold: warning

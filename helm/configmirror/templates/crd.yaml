@@ -1,0 +1,137 @@
+# helm/configmirror/templates/crd.yaml
+# Installs the ConfigMirror CRD as part of the Helm release.
+# Controlled by values.installCRDs (default: true).
+#
+# NOTE: Placing CRDs in /templates (not /crds) means:
+#   ✅ Helm WILL upgrade/delete the CRD with the chart
+#   ✅ installCRDs flag works
+#   ⚠️  Use /crds folder instead if you want Helm to NEVER delete the CRD
+
+{{- if .Values.installCRDs }}
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: configmirrors.ops.pawapay.io
+  labels:
+    {{- include "configmirror.labels" . | nindent 4 }}
+  annotations:
+    # Prevent accidental deletion of the CRD (and all CR instances)
+    helm.sh/resource-policy: keep
+spec:
+  group: ops.pawapay.io
+  names:
+    kind: ConfigMirror
+    listKind: ConfigMirrorList
+    plural: configmirrors
+    singular: configmirror
+    shortNames:
+      - cm-mirror
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Source
+          type: string
+          jsonPath: .spec.sourceNamespace
+        - name: Targets
+          type: string
+          jsonPath: .spec.targetNamespaces
+        - name: Synced
+          type: string
+          jsonPath: '.status.conditions[?(@.type=="Synced")].status'
+        - name: Last Sync
+          type: date
+          jsonPath: .status.lastSyncTime
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              required: [sourceNamespace, targetNamespaces, selector]
+              properties:
+                sourceNamespace:
+                  type: string
+                targetNamespaces:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                selector:
+                  type: object
+                  properties:
+                    matchLabels:
+                      type: object
+                      additionalProperties:
+                        type: string
+                    matchExpressions:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          key:
+                            type: string
+                          operator:
+                            type: string
+                          values:
+                            type: array
+                            items:
+                              type: string
+                persistToDatabase:
+                  type: boolean
+                  default: true
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      observedGeneration:
+                        type: integer
+                mirroredConfigMaps:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      sourceNamespace:
+                        type: string
+                      targetNamespaces:
+                        type: array
+                        items:
+                          type: string
+                      persistedToDatabase:
+                        type: boolean
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                observedGeneration:
+                  type: integer
+{{- end }}

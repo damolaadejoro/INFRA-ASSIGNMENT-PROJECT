@@ -1,0 +1,41 @@
+# config/samples/configmirror_sample.yaml
+# This matches the exact example from the assignment brief.
+# Apply with: kubectl apply -f config/samples/configmirror_sample.yaml
+
+apiVersion: ops.pawapay.io/v1alpha1
+kind: ConfigMirror
+metadata:
+  name: app-config-mirror
+  namespace: ops
+spec:
+  # Watch ConfigMaps in this namespace
+  sourceNamespace: app-source
+
+  # Replicate into these namespaces
+  targetNamespaces:
+    - app-staging
+    - app-prod
+
+  # Only mirror ConfigMaps with this label
+  selector:
+    matchLabels:
+      app: myservice
+
+  # Save ConfigMap data to RDS as well
+  persistToDatabase: true
+
+---
+# Example ConfigMap in the source namespace to test mirroring
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: myservice-config
+  namespace: app-source
+  labels:
+    app: myservice       # <-- must match selector above
+    env: shared
+data:
+  DATABASE_URL: "postgres://mydb:5432/myservice"
+  LOG_LEVEL: "info"
+  FEATURE_FLAG_X: "true"
+  MAX_CONNECTIONS: "100"
