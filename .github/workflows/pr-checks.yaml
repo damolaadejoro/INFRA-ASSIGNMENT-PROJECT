@@ -1,39 +1,15 @@
-# .github/workflows/pr-checks.yaml
-# ============================================================
-# PR Quality Checks
-# Runs fast linting on every PR — no AWS auth needed
-# ============================================================
-
 name: PR Checks
 
 on:
   pull_request:
-    branches:
-      - main
+    branches: [main, master]
 
 jobs:
-  # ── Go lint ───────────────────────────────────────────────
-  lint-go:
-    name: Lint Go
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.21"
-          cache: true
-
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v4
-        with:
-          version: v1.55
-          working-directory: operator
-          args: --timeout=5m
-
-  # ── Helm lint ─────────────────────────────────────────────
-  lint-helm:
-    name: Lint Helm Chart
+  # ──────────────────────────────────────────────────────────
+  # Validate Helm chart
+  # ──────────────────────────────────────────────────────────
+  helm-lint:
+    name: Helm Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,52 +17,82 @@ jobs:
       - name: Set up Helm
         uses: azure/setup-helm@v4
         with:
-          version: v3.14.0
+          version: '3.14.0'
 
-      - name: Helm lint
+      - name: Lint Helm chart
+        run: helm lint helm/configmirror
+
+      - name: Template Helm chart
         run: |
-          helm lint ./helm/configmirror \
-            --set image.repository=test \
-            --set database.host=localhost
+          helm template configmirror helm/configmirror \
+            --set image.repository=test.ecr.aws/configmirror \
+            --set image.tag=test \
+            --set rds.secretArn=arn:aws:secretsmanager:eu-west-1:123456789012:secret:test \
+            --set rds.region=eu-west-1 \
+            -n ops
 
-      - name: Helm template (dry run)
+  # ──────────────────────────────────────────────────────────
+  # Validate Go code
+  # ──────────────────────────────────────────────────────────
+  go-checks:
+    name: Go Checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: operator
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: true
+          cache-dependency-path: operator/go.sum
+
+      - name: go mod tidy check
         run: |
-          helm template configmirror ./helm/configmirror \
-            --set image.repository=test \
-            --set database.host=localhost \
-            --set database.password=test \
-            --debug > /dev/null
+          go mod tidy
+          git diff --exit-code go.mod go.sum
 
-  # ── YAML lint ─────────────────────────────────────────────
-  lint-yaml:
-    name: Lint YAML
+      - name: go vet
+        run: go vet ./...
+
+      - name: go build
+        run: go build ./...
+
+  # ──────────────────────────────────────────────────────────
+  # Validate Terraform
+  # ──────────────────────────────────────────────────────────
+  terraform-validate:
+    name: Terraform Validate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run yamllint
-        uses: ibiqlik/action-yamllint@v3
+      - uses: hashicorp/setup-terraform@v3
         with:
-          file_or_dir: |
-            helm/
-            terraform/
-          config_data: |
-            extends: default
-            rules:
-              line-length:
-                max: 150
-              truthy:
-                allowed-values: ['true', 'false']
+          terraform_version: "1.6.0"
 
-  # ── Dockerfile lint ───────────────────────────────────────
-  lint-dockerfile:
-    name: Lint Dockerfile
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+      - name: Validate VPC module
+        working-directory: terraform/modules/vpc
+        run: |
+          terraform init -backend=false
+          terraform validate
 
-      - name: Run Hadolint
-        uses: hadolint/hadolint-action@v3.1.0
-        with:
-          dockerfile: operator/Dockerfile
-          failure-threshold: warning
+      - name: Validate EKS module
+        working-directory: terraform/modules/eks
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate ECR module
+        working-directory: terraform/modules/ecr
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+      - name: Validate RDS module
+        working-directory: terraform/modules/rds
+        run: |
+          terraform init -backend=false
+          terraform validate

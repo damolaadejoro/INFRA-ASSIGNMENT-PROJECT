@@ -9,7 +9,7 @@ locals {
   private_subnet_cidrs = ["10.0.10.0/24", "10.0.11.0/24"]
   az_count             = 2
 
-  cluster_version    = "1.29"
+  cluster_version    = "1.30"
   node_instance_type = "t3.medium"
   node_desired_count = 2
   node_min_count     = 1

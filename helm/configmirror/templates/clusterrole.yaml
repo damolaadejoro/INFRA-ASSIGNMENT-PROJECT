@@ -1,0 +1,42 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "configmirror.fullname" . }}
+  labels:
+    {{- include "configmirror.labels" . | nindent 4 }}
+rules:
+  # Watch and read ConfigMaps in any namespace
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Read namespaces (to verify targets exist)
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch"]
+  # Manage ConfigMirror CRDs
+  - apiGroups: ["ops.pawapay.io"]
+    resources: ["configmirrors", "configmirrors/status", "configmirrors/finalizers"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  # Leader election
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Events
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "configmirror.fullname" . }}
+  labels:
+    {{- include "configmirror.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "configmirror.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "configmirror.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}

@@ -59,4 +59,9 @@ variable "allowed_cidr_blocks" {
   description = "CIDR blocks allowed to reach the EKS API endpoint"
   type        = list(string)
   default     = ["0.0.0.0/0"]   # Lock this down in prod
+
+
+
+
+
 }

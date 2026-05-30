@@ -1,18 +1,20 @@
-# ─────────────────────────────────────────────
-# modules/rds/main.tf
-# Creates: PostgreSQL RDS instance (private),
-#          security group, subnet group.
-# Credentials stored in AWS Secrets Manager.
-# ─────────────────────────────────────────────
+resource "aws_db_subnet_group" "this" {
+  name       = "${var.project}-${var.environment}-db-subnet-group"
+  subnet_ids = var.private_subnet_ids
 
-# Security group: allow Postgres only from EKS nodes
+  tags = {
+    Name        = "${var.project}-${var.environment}-db-subnet-group"
+    Project     = var.project
+    Environment = var.environment
+  }
+}
+
 resource "aws_security_group" "rds" {
   name        = "${var.project}-${var.environment}-rds-sg"
-  description = "Allow PostgreSQL traffic from EKS node security group"
+  description = "Allow PostgreSQL from EKS nodes"
   vpc_id      = var.vpc_id
 
   ingress {
-    description     = "PostgreSQL from EKS nodes"
     from_port       = 5432
     to_port         = 5432
     protocol        = "tcp"
@@ -26,68 +28,46 @@ resource "aws_security_group" "rds" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  tags = {
-    Name = "${var.project}-${var.environment}-rds-sg"
-  }
+  tags = { Name = "${var.project}-${var.environment}-rds-sg" }
 }
 
 module "rds" {
   source  = "terraform-aws-modules/rds/aws"
   version = "~> 6.0"
 
-  identifier = "${var.project}-${var.environment}-db"
-
-  # Engine
-  engine               = "postgres"
-  engine_version       = "15"
-  family               = "postgres15"
-  major_engine_version = "15"
-  instance_class       = var.instance_class
-
-  # Storage
+  identifier            = "${var.project}-${var.environment}-db"
+  engine                = "postgres"
+  engine_version        = "15"
+  family                = "postgres15"
+  major_engine_version  = "15"
+  instance_class        = var.instance_class
   allocated_storage     = var.allocated_storage
-  max_allocated_storage = var.allocated_storage * 2   # Auto-scaling up to 2x
+  max_allocated_storage = var.allocated_storage * 2
 
-  # Database
   db_name  = var.db_name
   username = var.db_username
   port     = 5432
 
-  # Store password in AWS Secrets Manager automatically
   manage_master_user_password = true
 
-  # Networking
-  db_subnet_group_name   = var.db_subnet_group_name
+  db_subnet_group_name   = aws_db_subnet_group.this.name
   vpc_security_group_ids = [aws_security_group.rds.id]
   publicly_accessible    = false
 
-  # HA: multi-AZ in prod, single-AZ in dev
-  multi_az = var.environment == "prod"
-
-  # Backups
+  multi_az                = var.multi_az
   backup_retention_period = var.environment == "prod" ? 7 : 1
   backup_window           = "03:00-04:00"
   maintenance_window      = "Mon:04:00-Mon:05:00"
+  skip_final_snapshot     = var.skip_final_snapshot
+  deletion_protection     = var.deletion_protection
 
-  # Don't take a final snapshot in non-prod (speeds up destroy)
-  skip_final_snapshot = var.environment != "prod"
-  deletion_protection = var.environment == "prod"
-
-  # Enhanced monitoring
   monitoring_interval    = 60
   monitoring_role_name   = "${var.project}-${var.environment}-rds-monitoring"
   create_monitoring_role = true
 
-  # Parameter group
   parameters = [
-    {
-      name  = "log_connections"
-      value = "1"
-    },
-    {
-      name  = "log_disconnections"
-      value = "1"
-    }
+    { name = "log_connections",    value = "1" },
+    { name = "log_disconnections", value = "1" }
   ]
 
   tags = {

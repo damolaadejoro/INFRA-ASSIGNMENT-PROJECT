@@ -1,59 +1,36 @@
-# helm/configmirror/templates/rbac.yaml
-# ClusterRole grants the operator permissions across ALL namespaces.
-# ClusterRoleBinding binds it to the operator's ServiceAccount.
-
----
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "configmirror.fullname" . }}-role
+  name: {{ include "configmirror.fullname" . }}
   labels:
     {{- include "configmirror.labels" . | nindent 4 }}
 rules:
-  # ── ConfigMirror CRD ──────────────────────────────────────
-  - apiGroups: ["ops.pawapay.io"]
-    resources: ["configmirrors"]
-    verbs: ["get", "list", "watch", "update", "patch"]
-
-  - apiGroups: ["ops.pawapay.io"]
-    resources: ["configmirrors/status"]
-    verbs: ["get", "update", "patch"]
-
-  - apiGroups: ["ops.pawapay.io"]
-    resources: ["configmirrors/finalizers"]
-    verbs: ["update"]
-
-  # ── ConfigMaps — read source, write targets ────────────────
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-
-  # ── Namespaces — verify target namespaces exist ───────────
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "list", "watch"]
-
-  # ── Events — for operator event recording ─────────────────
-  - apiGroups: [""]
-    resources: ["events"]
-    verbs: ["create", "patch"]
-
-  # ── Leader Election ────────────────────────────────────────
+  - apiGroups: ["ops.pawapay.io"]
+    resources: ["configmirrors", "configmirrors/status", "configmirrors/finalizers"]
+    verbs: ["get", "list", "watch", "update", "patch"]
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ include "configmirror.fullname" . }}-rolebinding
+  name: {{ include "configmirror.fullname" . }}
   labels:
     {{- include "configmirror.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ include "configmirror.fullname" . }}-role
+  name: {{ include "configmirror.fullname" . }}
 subjects:
   - kind: ServiceAccount
     name: {{ include "configmirror.serviceAccountName" . }}

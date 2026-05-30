@@ -1,28 +1,6 @@
-# helm/configmirror/Chart.yaml
-# Chart metadata — defines the chart name, version, and dependencies
-
 apiVersion: v2
 name: configmirror
-description: |
-  Helm chart for the ConfigMirror Kubernetes Operator.
-  Mirrors ConfigMaps across namespaces based on label selectors
-  and persists data to RDS PostgreSQL.
-
-# Chart type: application (not a library chart)
+description: ConfigMirror Kubernetes Operator
 type: application
-
-# Chart version — bump this when chart templates/values change
 version: 0.1.0
-
-# App version — matches the operator Docker image tag
 appVersion: "0.1.0"
-
-keywords:
-  - kubernetes
-  - operator
-  - configmap
-  - pawapay
-
-maintainers:
-  - name: pawapay-platform
-    email: platform@pawapay.com

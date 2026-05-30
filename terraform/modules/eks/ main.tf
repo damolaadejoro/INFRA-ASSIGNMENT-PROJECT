@@ -1,64 +1,82 @@
-# ─────────────────────────────────────────────
-# modules/eks/main.tf
-# Creates: EKS control plane, managed node group,
-#          IRSA (IAM Roles for Service Accounts)
-# ─────────────────────────────────────────────
 
-module "eks" {
-  source  = "terraform-aws-modules/eks/aws"
-  version = "~> 20.0"
-
-  cluster_name    = var.cluster_name
-  cluster_version = var.cluster_version
-
-  vpc_id     = var.vpc_id
+resource "aws_db_subnet_group" "this" {
+  name       = "${var.project}-${var.environment}-db-subnet-group"
   subnet_ids = var.private_subnet_ids
 
-  # Allow public kubectl access (restrict CIDR in prod)
-  cluster_endpoint_public_access       = true
-  cluster_endpoint_public_access_cidrs = var.allowed_cidr_blocks
+  tags = {
+    Name        = "${var.project}-${var.environment}-db-subnet-group"
+    Project     = var.project
+    Environment = var.environment
+  }
+}
 
-  # Enable IRSA so pods can assume IAM roles via OIDC
-  enable_irsa = true
+resource "aws_security_group" "rds" {
+  name        = "${var.project}-${var.environment}-rds-sg"
+  description = "Allow PostgreSQL traffic from EKS node security group"
+  vpc_id      = var.vpc_id
 
-  # Managed node group – general workloads
-  eks_managed_node_groups = {
-    general = {
-      name           = "${var.cluster_name}-general"
-      instance_types = var.node_instance_types
-      capacity_type  = "ON_DEMAND"
-
-      min_size     = var.node_min_size
-      max_size     = var.node_max_size
-      desired_size = var.node_desired_size
-
-      # Use latest EKS-optimised AMI
-      use_latest_ami_release_version = true
-
-      labels = {
-        role        = "general"
-        environment = var.environment
-      }
-
-      taints = []
-    }
+  ingress {
+    description     = "PostgreSQL from EKS nodes"
+    from_port       = 5432
+    to_port         = 5432
+    protocol        = "tcp"
+    security_groups = [var.eks_node_security_group_id]
   }
 
-  # Cluster add-ons
-  cluster_addons = {
-    coredns = {
-      most_recent = true
-    }
-    kube-proxy = {
-      most_recent = true
-    }
-    vpc-cni = {
-      most_recent = true
-    }
-    aws-ebs-csi-driver = {
-      most_recent = true
-    }
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
   }
+
+  tags = {
+    Name = "${var.project}-${var.environment}-rds-sg"
+  }
+}
+
+module "rds" {
+  source  = "terraform-aws-modules/rds/aws"
+  version = "~> 6.0"
+
+  identifier = "${var.project}-${var.environment}-db"
+
+  engine               = "postgres"
+  engine_version       = "15"
+  family               = "postgres15"
+  major_engine_version = "15"
+  instance_class       = var.instance_class
+
+  allocated_storage     = var.allocated_storage
+  max_allocated_storage = var.allocated_storage * 2
+
+  db_name  = var.db_name
+  username = var.db_username
+  port     = 5432
+
+  manage_master_user_password = true
+
+  db_subnet_group_name   = aws_db_subnet_group.this.name
+  vpc_security_group_ids = [aws_security_group.rds.id]
+  publicly_accessible    = false
+
+  multi_az = var.multi_az
+
+  backup_retention_period = var.environment == "prod" ? 7 : 1
+  backup_window           = "03:00-04:00"
+  maintenance_window      = "Mon:04:00-Mon:05:00"
+
+  skip_final_snapshot = var.skip_final_snapshot
+  deletion_protection = var.deletion_protection
+
+  monitoring_interval    = 60
+  monitoring_role_name   = "${var.project}-${var.environment}-rds-monitoring"
+  create_monitoring_role = true
+
+  parameters = [
+    { name = "log_connections",    value = "1" },
+    { name = "log_disconnections", value = "1" }
+  ]
 
   tags = {
     Project     = var.project

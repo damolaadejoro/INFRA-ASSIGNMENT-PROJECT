@@ -1,40 +1,20 @@
-# helm/configmirror/values.yaml
-# All configurable values with sensible defaults.
-# Override per environment:
-#   helm install configmirror ./helm/configmirror -f values.prod.yaml
+replicaCount: 1
 
-# -------------------------------------------------------
-# Operator Image
-# -------------------------------------------------------
 image:
-  repository: ""          # e.g. 123456789012.dkr.ecr.eu-west-1.amazonaws.com/configmirror-operator
-  tag: "0.1.0"            # overridden by CI with git SHA
+  repository: ""
+  tag: "latest"
   pullPolicy: IfNotPresent
-
-# -------------------------------------------------------
-# Operator Deployment
-# -------------------------------------------------------
-replicaCount: 1           # Only 1 active replica (leader election handles HA)
 
 nameOverride: ""
 fullnameOverride: ""
 
-# Namespace the operator runs in
 namespace: ops
 
-# -------------------------------------------------------
-# Service Account
-# -------------------------------------------------------
 serviceAccount:
   create: true
   name: "configmirror-operator"
   annotations: {}
-    # For IRSA (IAM Roles for Service Accounts) if operator needs AWS access:
-    # eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/configmirror-operator
 
-# -------------------------------------------------------
-# Resource Limits
-# -------------------------------------------------------
 resources:
   requests:
     cpu: 100m
@@ -43,34 +23,16 @@ resources:
     cpu: 500m
     memory: 256Mi
 
-# -------------------------------------------------------
-# Leader Election
-# Ensures only one operator pod is active at a time
-# -------------------------------------------------------
 leaderElection:
   enabled: true
 
-# -------------------------------------------------------
-# Database (RDS PostgreSQL)
-# -------------------------------------------------------
 database:
-  # Set to false to run operator without DB persistence
   enabled: true
 
-  host: ""          # RDS endpoint — set via --set or values override
-  port: "5432"
-  name: "configmirror"
-  user: "pawapay_admin"
-  sslmode: "require"
+rds:
+  secretArn: ""
+  region: "eu-west-1"
 
-  # Password sourced from a Kubernetes Secret (never hardcode here)
-  # The secret must contain key: DB_PASSWORD
-  existingSecret: "configmirror-db-secret"
-  secretKey: "DB_PASSWORD"
-
-# -------------------------------------------------------
-# Pod settings
-# -------------------------------------------------------
 podAnnotations:
   prometheus.io/scrape: "true"
   prometheus.io/port: "8080"
@@ -88,9 +50,6 @@ securityContext:
     drop:
       - ALL
 
-# -------------------------------------------------------
-# Probes
-# -------------------------------------------------------
 livenessProbe:
   httpGet:
     path: /healthz
@@ -105,40 +64,6 @@ readinessProbe:
   initialDelaySeconds: 5
   periodSeconds: 10
 
-# -------------------------------------------------------
-# Metrics Service (for Prometheus scraping)
-# -------------------------------------------------------
-metrics:
-  enabled: true
-  port: 8080
-  service:
-    type: ClusterIP
-
-# -------------------------------------------------------
-# Node scheduling
-# -------------------------------------------------------
 nodeSelector: {}
 tolerations: []
 affinity: {}
-
-# -------------------------------------------------------
-# CRD installation
-# Set to false if managing CRDs separately (e.g. GitOps)
-# -------------------------------------------------------
-installCRDs: true
-
-# -------------------------------------------------------
-# Sample ConfigMirror CR
-# Useful for smoke-testing after deploy — disable in prod
-# -------------------------------------------------------
-sampleCR:
-  enabled: false
-  name: "app-config-mirror"
-  sourceNamespace: "app-source"
-  targetNamespaces:
-    - app-staging
-    - app-prod
-  selector:
-    matchLabels:
-      app: myservice
-  persistToDatabase: true
