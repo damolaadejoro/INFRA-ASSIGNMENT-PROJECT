@@ -1,0 +1,17 @@
+# Terragrunt cache
+**/.terragrunt-cache/
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfvars
+.terraform.lock.hcl
+
+# Go
+operator/vendor/
+operator/coverage.out
+
+# OS
+.DS_Store
+*.swp
